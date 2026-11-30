@@ -10,6 +10,7 @@ function val(col, v) {
   if (v === null || v === undefined) return null;
   if (NUMERIC.has(col)) return Number(v);
   if (typeof v === 'boolean') return v ? 1 : 0;
+  if (Buffer.isBuffer(v)) return v;
   if (typeof v === 'object') return JSON.stringify(v);
   return v;
 }
@@ -52,7 +53,7 @@ export async function importFromOld(oldUrl, password) {
     const img = await fetch(`${base}/api/gallery/${g.id}`);
     if (!img.ok) continue;
     const buf = Buffer.from(await img.arrayBuffer());
-    await client.execute(insertStmt('gallery', gcols, { ...g, mime: img.headers.get('content-type') || g.mime, data: buf }));
+    await client.execute(insertStmt('gallery', gcols, { ...g, mime: g.mime || (img.headers.get('content-type') || '').split(';')[0], data: buf }));
     photos++;
   }
   report.gallery = photos;
