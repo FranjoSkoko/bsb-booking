@@ -222,6 +222,14 @@ app.get('/api/cron', wrap(async (req, res) => {
   res.json(await runScheduledJobs());
 }));
 
+// Jednokratni prijenos sa stare stranice: radi samo dok je postavljen IMPORT_KEY
+app.post('/api/import-old', wrap(async (req, res) => {
+  const key = process.env.IMPORT_KEY;
+  if (!key || req.get('x-import-key') !== key) return res.status(404).json({ error: 'Nije pronađeno.' });
+  const { importFromOld } = await import('./import-old.js');
+  res.json(await importFromOld(String(req.body.from || 'https://bsb-booking-production.up.railway.app'), process.env.ADMIN_PASSWORD));
+}));
+
 // ---------- potvrda/odbijanje jednim dodirom iz emaila ----------
 
 const ACTIONS = { potvrdi: 'potvrdeno', odbij: 'odbijeno' };
