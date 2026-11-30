@@ -3,7 +3,7 @@
   "regions": [
     "dub1"
   ],
-  "buildCommand": "mkdir -p vercel-static",
+  "buildCommand": "mkdir -p vercel-static && echo ok > vercel-static/build.txt",
   "outputDirectory": "vercel-static",
   "functions": {
     "api/index.js": {
