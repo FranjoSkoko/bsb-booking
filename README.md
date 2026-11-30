@@ -43,46 +43,30 @@ Web aplikacija za rezervaciju termina (makeup i obrve, Široki Brijeg). Klijenti
 8. Termin promijenjen → klijentici (kad ga Barbara pomakne)
 Uz to Barbara svako jutro u 7:00 dobiva pregled dana.
 
-## Pokretanje na Railwayu (preporučeno)
+## Pokretanje na Vercelu (baza Turso)
 
-Railway sam objavi svaku izmjenu s GitHuba (grana `main`) i aplikacija stalno radi.
+Vercel objavi svaku izmjenu s GitHuba (grana `main`). Sve adrese idu kroz Express aplikaciju (`api/index.js`), a podsjetnike i ostale zadatke svakih 5 minuta pokreće Vercel Cron (`/api/cron`, vidi `vercel.json`).
 
-1. Na <https://railway.com> se prijavite preko GitHuba. **New Project → Deploy from GitHub repo → bsb-booking** (ako repozitorij nije na popisu, kliknite *Configure GitHub App* i dopustite pristup).
-2. U istom projektu: **+ Create → Database → PostgreSQL**.
-3. Kliknite servis **bsb-booking → Variables** i dodajte:
+1. Na <https://turso.tech> napravite bazu (regija Frankfurt) i token za nju.
+2. Na Vercelu: **Add New → Project → bsb-booking**, pa u **Settings → Environment Variables** dodajte:
 
    | Ime | Vrijednost |
    |---|---|
-   | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` (referenca na bazu) |
+   | `TURSO_DATABASE_URL` | `libsql://...turso.io` |
+   | `TURSO_AUTH_TOKEN` | token baze |
    | `ADMIN_PASSWORD` | lozinka za administraciju |
    | `SESSION_SECRET` | dugi nasumični niz znakova |
-   | `MAIL_RELAY_URL` | adresa Google skripte za mailove (vidi niže) |
-   | `MAIL_RELAY_KEY` | isti ključ koji je upisan u skriptu |
+   | `CRON_SECRET` | nasumični niz; Vercel Cron ga šalje u zaglavlju |
+   | `PUBLIC_URL` | `https://barbaraskokobeauty.com` |
+   | `MAIL_RELAY_URL` / `MAIL_RELAY_KEY` | Google skripta za mailove (vidi niže) |
+   | `DISABLE_SCHEDULER` | `1` |
 
-   Railway na besplatnom i Hobby planu blokira SMTP (slanje Gmail lozinkom), zato mailovi idu preko Google skripte.
-   `SMTP_USER` / `SMTP_PASS` rade samo na Railway Pro planu ili drugdje gdje SMTP nije blokiran.
+3. Tablice se naprave same pri prvom pokretanju. Podaci iz stare PostgreSQL baze prenose se jednom naredbom:
+   `PG_URL=postgres://... TURSO_DATABASE_URL=... TURSO_AUTH_TOKEN=... node scripts/pg-u-turso.mjs`
 
-4. **Settings → Networking → Generate Domain**. Adresa (npr. `bsb-booking-production.up.railway.app`) automatski se koristi u linkovima u emailovima; `PUBLIC_URL` treba samo ako kasnije dodate vlastitu domenu.
-5. Otvorite adresu i `/admin` za prijavu.
+Lokalno: `TURSO_DATABASE_URL=file:bsb.db ADMIN_PASSWORD=... SESSION_SECRET=... npm start`.
 
-## Pokretanje na Replitu
-
-1. Na replit.com: **Create App → Import from GitHub** i odaberite repozitorij `bsb-booking`.
-2. U Replitu otvorite **Database** i dodajte **PostgreSQL** bazu (Replit sam postavi `DATABASE_URL`).
-3. U **Tools → Secrets** dodajte:
-
-   | Ime | Vrijednost |
-   |---|---|
-   | `ADMIN_PASSWORD` | lozinka za administraciju |
-   | `SESSION_SECRET` | dugi nasumični niz znakova (npr. 40 slova i brojeva) |
-   | `SMTP_USER` | `barbaraskokobeauty@gmail.com` |
-   | `SMTP_PASS` | Gmail **App password** (vidi niže) |
-   | `PUBLIC_URL` | adresa objavljene aplikacije, npr. `https://bsb-booking.replit.app` (dodajte nakon prve objave) |
-
-4. Kliknite **Run** i otvorite `/admin` za prijavu.
-5. Za stalni rad: **Deploy → Reserved VM** (aplikacija mora stalno raditi da bi slala podsjetnike). Nakon objave upišite adresu u `PUBLIC_URL` i ponovno objavite.
-
-### Mailovi preko Google skripte (Railway)
+## Mailovi preko Google skripte (Railway)
 Skripta šalje mailove s Barbarinog Gmaila preko HTTPS-a, besplatno, do oko 100 primatelja dnevno
 (jedna rezervacija potroši 4–5 mailova). Prijavljeni kao barbaraskokobeauty@gmail.com:
 1. Otvorite <https://script.google.com> → **Novi projekt**, obrišite sadržaj i zalijepite datoteku `gmail-skripta.gs` iz ovog repozitorija.
@@ -126,4 +110,4 @@ npm start              # http://localhost:3000
 npm test
 ```
 
-Tehnologija: Node.js (Express), PostgreSQL, Nodemailer; sučelje je obični HTML/CSS/JS bez build koraka.
+Tehnologija: Node.js (Express), Turso (libSQL/SQLite), Nodemailer; sučelje je obični HTML/CSS/JS bez build koraka.

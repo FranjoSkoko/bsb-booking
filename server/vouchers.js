@@ -206,8 +206,8 @@ export async function redeem(code, amount, note = '') {
     const left = Math.round((balance - sum) * 100) / 100;
     const entry = { date: nowLocal().date, amount: sum, note: String(note || '').slice(0, 120) };
     const r = await db.query(
-      `UPDATE vouchers SET balance = $2, status = $3, redemptions = redemptions || $4::jsonb WHERE id = $1 RETURNING *`,
-      [v.id, left, left <= 0 ? 'iskoristen' : 'aktivan', JSON.stringify([entry])]
+      `UPDATE vouchers SET balance = $2, status = $3, redemptions = $4 WHERE id = $1 RETURNING *`,
+      [v.id, left, left <= 0 ? 'iskoristen' : 'aktivan', JSON.stringify([...(v.redemptions || []), entry])]
     );
     return toPublic(r.rows[0]);
   });

@@ -185,8 +185,7 @@ export async function createBooking(input, { fromAdmin = false } = {}) {
   const status = fromAdmin ? 'potvrdeno' : settings.rules.autoConfirm ? 'potvrdeno' : 'na_cekanju';
 
   const booking = await tx(async (db) => {
-    // Zaključaj dan da dvije klijentice ne uzmu isti termin istovremeno
-    await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['bsb:' + date]);
+    // Transakcija za upis (tx) zaključava bazu, pa dvije klijentice ne mogu uzeti isti termin istovremeno
     const busy = (await busyMap(db, date, date))[date] || [];
     if (fromAdmin) {
       const clash = busy.some((b) => start < b.end && b.start < start + duration);
@@ -281,7 +280,6 @@ export async function changeStatus(id, status, { notify = true, byClient = false
     }
     // Vraćanje u aktivni status – provjeri da termin nije u međuvremenu zauzet
     if (['potvrdeno', 'na_cekanju'].includes(status) && !['potvrdeno', 'na_cekanju', 'nije_dosla'].includes(cur.status)) {
-      await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['bsb:' + cur.date]);
       const busy = (await busyMap(db, cur.date, cur.date, { excludeId: cur.id }))[cur.date] || [];
       if (busy.some((b) => cur.start_min < b.end && b.start < cur.start_min + cur.duration)) {
         throw new UserError('Taj termin je u međuvremenu zauzet.', 409);
@@ -329,7 +327,6 @@ export async function updateBooking(id, input, { notify = false } = {}) {
     if (!parseYmd(date) || start == null || !Number.isFinite(duration)) throw new UserError('Neispravan datum ili vrijeme.');
     const moved = date !== cur.date || start !== cur.start_min || duration !== cur.duration;
     if (moved && BUSY_STATUSES.includes(cur.status)) {
-      await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', ['bsb:' + date]);
       const busy = (await busyMap(db, date, date, { excludeId: cur.id }))[date] || [];
       if (busy.some((b) => start < b.end && b.start < start + duration) && !input.force) {
         throw new UserError('U to vrijeme već postoji termin ili blokada.', 409);

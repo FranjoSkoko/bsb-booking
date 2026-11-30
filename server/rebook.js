@@ -63,14 +63,14 @@ export async function runRebook(settings, now, send = sendRaw) {
        WHERE x.id <> $1 AND (x.client_id = $2 OR lower(x.email) = lower($3))
          AND x.status IN ('potvrdeno','na_cekanju')
          AND (x.date > $4 OR (x.date = $4 AND x.start_min > $5))
-         AND EXISTS (SELECT 1 FROM jsonb_array_elements(x.services) s WHERE s->>'category' = ANY($6))
+         AND EXISTS (SELECT 1 FROM json_each(x.services) s WHERE json_extract(s.value, '$.category') = ANY($6))
        LIMIT 1`,
       [b.id, b.client_id, b.email, b.date, b.start_min, cats]
     );
     if (later.rowCount) continue;
     const recent = await q(
       `SELECT 1 FROM email_log WHERE kind = 'podsjetnik_termin' AND lower(to_addr) = lower($1) AND status = 'poslano'
-         AND created_at > now() - make_interval(days => $2) LIMIT 1`,
+         AND created_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || $2 || ' days') LIMIT 1`,
       [b.email, QUIET_DAYS]
     );
     if (recent.rowCount) continue;
