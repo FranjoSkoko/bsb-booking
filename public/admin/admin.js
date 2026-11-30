@@ -1171,6 +1171,12 @@ async function viewSettings(v) {
   v.innerHTML = `
     <h2>Postav<em>ke</em></h2>
 
+    <h3>Videi i slike za montažu</h3>
+    <div class="panel" style="padding:16px 20px">
+      <p class="muted" style="margin:0 0 12px">Velike snimke s mobitela (i 10 GB+) u punoj kvaliteti, s linkom za preuzimanje.</p>
+      <a class="btn btn-small" href="/admin/mediji">Otvori medije</a>
+    </div>
+
     <h3>Link za Instagram</h3>
     <div class="panel" style="padding:16px 20px">
       <p class="small">Stavite ovaj link u Instagram bio i highlight „Info”. Otvara izravno rezervaciju.</p>

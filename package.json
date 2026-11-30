@@ -2,7 +2,7 @@
   "name": "bsb-booking",
   "version": "1.0.0",
   "private": true,
-  "description": "Barbara Skoko Beauty – online rezervacije termina",
+  "description": "Barbara Skoko Beauty \u2013 online rezervacije termina",
   "type": "module",
   "main": "server/index.js",
   "engines": {
@@ -11,16 +11,19 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "build:blob": "esbuild scripts/blob-client-entry.js --bundle --format=esm --platform=browser --minify --outfile=public/admin/vendor/blob-client.js"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",
+    "@vercel/blob": "^2.9.0",
     "compression": "^1.8.1",
     "express": "^4.22.3",
     "nodemailer": "^10.0.15",
     "web-push": "^3.6.7"
   },
   "devDependencies": {
+    "esbuild": "^0.28.2",
     "pg": "^8.23.1"
   }
 }

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="hr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Mediji · Barbara Skoko Beauty</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#2B2421">
+  <link rel="icon" href="/assets/logo/favicon_32.png">
+  <link rel="apple-touch-icon" href="/assets/logo/admin_icon_180.png">
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/admin/admin.css">
+  <link rel="stylesheet" href="/admin/mediji.css">
+</head>
+<body class="admin mediji">
+  <header class="admin-top">
+    <a href="/admin#postavke" class="admin-logo" title="Natrag u administraciju"><img src="/assets/logo/BSB_Horizontalni_logo_svijetli.svg" alt="Barbara Skoko Beauty – natrag" height="32"></a>
+    <div class="admin-top-actions"><a class="btn btn-small btn-light" href="/admin#postavke">Admin</a></div>
+  </header>
+
+  <main class="admin-main m-main">
+    <div id="need-login" class="panel pad" hidden>
+      <p>Za učitavanje se prvo prijavite u administraciju.</p>
+      <p><a class="btn btn-small" href="/admin">Prijava</a></p>
+    </div>
+
+    <div id="page" hidden>
+      <h2>Medi<em>ji</em></h2>
+
+      <section class="panel pad">
+        <h3 style="margin-top:0">Učitaj snimke</h3>
+        <p class="muted small">Videi i slike idu u originalnoj kvaliteti, bez sažimanja, i velike snimke od 10 GB i više. Može ih biti više odjednom.</p>
+        <label class="btn m-pick">
+          <input id="file" type="file" multiple hidden>
+          Izaberi videe ili slike
+        </label>
+        <details class="m-help">
+          <summary>Savjeti za iPhone (pročitaj prije velikog videa)</summary>
+          <ul>
+            <li>Dok traje učitavanje, drži ovu stranicu otvorenu i mobitel na punjaču. Ako zaključaš ekran ili prijeđeš u drugu aplikaciju, učitavanje stane.</li>
+            <li>Ako se prekine (nestane interneta, zatvori se Safari), otvori ovu stranicu ponovno i izaberi <strong>isti video</strong>. Nastavlja se gdje je stalo, ne ispočetka.</li>
+            <li>Ispod imena datoteke piše veličina. Ako je puno manja nego u galeriji, ili iPhone piše "Sažimanje", video je smanjen. Tada ga u galeriji spremi u <em>Datoteke</em> (Dijeli → Spremi u Datoteke), pa ovdje izaberi "Pregledaj" / "Datoteke".</li>
+            <li>Najbrže ide preko Wi-Fi mreže. Video od 10 GB na dobrom Wi-Fiju traje oko pola sata do sat vremena.</li>
+          </ul>
+        </details>
+        <div id="resume"></div>
+        <div id="queue"></div>
+      </section>
+
+      <section class="panel pad">
+        <div class="m-list-head">
+          <h3 style="margin:0">Spremljeno</h3>
+          <button class="btn btn-small btn-outline" id="refresh">Osvježi</button>
+        </div>
+        <div class="m-filters" id="filters">
+          <button data-f="sve" class="active">Sve</button>
+          <button data-f="ucitano">Za montažu</button>
+          <button data-f="gotovo">Gotovo</button>
+          <button data-f="ostalo">Ostalo</button>
+        </div>
+        <p class="muted small" id="total"></p>
+        <div id="files"><p class="muted">Učitavam…</p></div>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="/admin/mediji.js" type="module"></script>
+</body>
+</html>

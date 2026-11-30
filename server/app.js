@@ -9,6 +9,7 @@ import {
   UserError, createBooking, slotsFor, availableDays, getBookingByToken, getBookingById,
   changeStatus, canClientCancel, updateBooking, rowToBooking, STATUS_LABEL, hasStarted, clientMailExtra, cleanInput,
 } from './bookings.js';
+import { registerMediji } from './mediji.js';
 import { checkPassword, sessionCookie, clearSession, isAdmin, requireAdmin, verifyAction } from './auth.js';
 import { bookingIcs } from './ics.js';
 import { baseUrl, emailConfigured, buildEmail, sendRaw, adminEmail, icsAttachment } from './email.js';
@@ -75,6 +76,7 @@ app.get(['/', '/index.html'], (req, res) => {
 app.get('/rezervacija/:token', (req, res) => res.sendFile(path.join(PUBLIC, 'rezervacija.html')));
 app.get('/privatnost', (req, res) => res.sendFile(path.join(PUBLIC, 'privatnost.html')));
 app.get('/admin', (req, res) => res.sendFile(path.join(PUBLIC, 'admin', 'index.html')));
+app.get('/admin/mediji', (req, res) => res.sendFile(path.join(PUBLIC, 'admin', 'mediji.html')));
 
 app.use(express.static(PUBLIC, {
   extensions: ['html'],
@@ -696,6 +698,7 @@ admin.post('/test-email', wrap(async (req, res) => {
 admin.post('/run-jobs', wrap(async (req, res) => res.json(await runScheduledJobs())));
 
 registerExtras(app, admin, { wrap, rateLimit, actionPage });
+registerMediji(admin, { wrap });
 app.use('/api/admin', admin);
 
 // ---------- greške ----------
