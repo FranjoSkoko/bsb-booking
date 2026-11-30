@@ -1,141 +1,188 @@
-import pg from 'pg';
+import { createClient } from '@libsql/client';
 import { DEFAULT_SERVICES, DEFAULT_SETTINGS } from './defaults.js';
 import { phoneDigits } from './phone.js';
 
-if (!process.env.DATABASE_URL) {
-  console.error('\n[BSB] Nedostaje DATABASE_URL. Dodajte PostgreSQL bazu i varijablu DATABASE_URL (na Railwayu: ${{Postgres.DATABASE_URL}}).\n');
+// Baza je Turso (libSQL/SQLite). Lokalno i u testovima može biti i datoteka: TURSO_DATABASE_URL=file:bsb.db
+const DB_URL = process.env.TURSO_DATABASE_URL || process.env.LIBSQL_URL;
+if (!DB_URL) {
+  console.error('\n[BSB] Nedostaje TURSO_DATABASE_URL (i TURSO_AUTH_TOKEN). Napravite bazu na Tursu i dodajte varijable.\n');
   process.exit(1);
 }
+export const client = createClient({ url: DB_URL, authToken: process.env.TURSO_AUTH_TOKEN || process.env.LIBSQL_AUTH_TOKEN });
 
-// Neki hostani Postgresi (npr. Neon na Replitu) traže SSL.
-const needsSsl = /sslmode=require|neon\.tech/.test(process.env.DATABASE_URL);
-export const pool = new pg.Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: needsSsl ? { rejectUnauthorized: false } : undefined,
-  max: 5,
-});
+// ---------- prijevod upita ----------
+// Upiti u aplikaciji su pisani u PostgreSQL obliku ($1, now(), = ANY($1), ::int). Ovdje se pretvaraju u SQLite.
+const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+const cache = new Map();
+export function toSqlite(sql) {
+  let out = cache.get(sql);
+  if (out) return out;
+  out = sql
+    .replace(/now\(\)\s*-\s*interval\s+'(\d+)\s+(\w+?)s?'/gi, (m, n, unit) => `strftime('%Y-%m-%dT%H:%M:%fZ','now','-${n} ${unit}s')`)
+    .replace(/now\(\)/gi, NOW)
+    .replace(/=\s*ANY\(\s*\$(\d+)\s*\)/gi, 'IN (SELECT value FROM json_each(?$1))')
+    .replace(/::(?:int|integer|float|numeric|text|jsonb)\b/gi, '')
+    .replace(/\s+FOR UPDATE\b/gi, '')
+    .replace(/\$(\d+)/g, '?$1');
+  cache.set(sql, out);
+  return out;
+}
 
-export const q = (text, params) => pool.query(text, params);
+function toArg(v) {
+  if (v === undefined || v === null) return null;
+  if (typeof v === 'boolean') return v ? 1 : 0;
+  if (v instanceof Date) return v.toISOString();
+  if (Buffer.isBuffer(v) || v instanceof Uint8Array) return v;
+  if (typeof v === 'object') return JSON.stringify(v); // nizovi (za ANY) i objekti (JSON stupci)
+  return v;
+}
 
-export async function tx(fn) {
-  const client = await pool.connect();
+// Stupci koji su u Postgresu bili JSONB ili BOOLEAN – vraćaju se u istom obliku kao prije
+const JSON_COLS = new Set(['value', 'services', 'keys', 'redemptions', 'last_services']);
+const BOOL_COLS = new Set(['active', 'open', 'rebook_optout']);
+
+function toRow(row, columns) {
+  const o = {};
+  columns.forEach((c, i) => {
+    let v = row[i];
+    if (v instanceof ArrayBuffer) v = Buffer.from(v);
+    else if (JSON_COLS.has(c) && typeof v === 'string' && /^[[{]/.test(v)) { try { v = JSON.parse(v); } catch { /* običan tekst */ } }
+    else if (BOOL_COLS.has(c) && typeof v === 'number') v = v !== 0;
+    o[c] = v;
+  });
+  return o;
+}
+
+async function run(target, sql, params = []) {
   try {
-    await client.query('BEGIN');
-    const result = await fn(client);
-    await client.query('COMMIT');
-    return result;
+    const r = await target.execute({ sql: toSqlite(sql), args: params.map(toArg) });
+    const rows = r.rows.map((row) => toRow(row, r.columns));
+    return { rows, rowCount: r.columns.length ? rows.length : r.rowsAffected };
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (/UNIQUE constraint failed/i.test(err.message)) err.code = '23505'; // isti kod kao u Postgresu
     throw err;
-  } finally {
-    client.release();
   }
 }
 
+export const q = (text, params) => run(client, text, params);
+
+/** Transakcija: upisi se rade jedan po jedan, pa se isti termin ne može zauzeti dvaput. */
+export async function tx(fn) {
+  const t = await client.transaction('write');
+  try {
+    const result = await fn({ query: (text, params) => run(t, text, params) });
+    await t.commit();
+    return result;
+  } catch (err) {
+    await t.rollback().catch(() => {});
+    throw err;
+  } finally {
+    t.close();
+  }
+}
+
+const TS = "TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))";
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
-  value JSONB NOT NULL
+  value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS services (
   id TEXT PRIMARY KEY,
   category TEXT NOT NULL,
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
-  price NUMERIC(8,2) NOT NULL,
-  duration INT NOT NULL,
-  slot_step INT NOT NULL,
-  active BOOLEAN NOT NULL DEFAULT TRUE,
-  sort INT NOT NULL DEFAULT 0
+  price REAL NOT NULL,
+  duration INTEGER NOT NULL,
+  slot_step INTEGER NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  sort INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS clients (
-  id SERIAL PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
   phone TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
   notes TEXT NOT NULL DEFAULT '',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  rebook_optout INTEGER NOT NULL DEFAULT 0,
+  created_at ${TS}
 );
 CREATE INDEX IF NOT EXISTS clients_email_idx ON clients (lower(email));
 CREATE INDEX IF NOT EXISTS clients_phone_idx ON clients (phone);
 CREATE TABLE IF NOT EXISTS bookings (
-  id SERIAL PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   token TEXT NOT NULL UNIQUE,
-  client_id INT REFERENCES clients(id) ON DELETE SET NULL,
+  client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
   name TEXT NOT NULL,
   phone TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
   date TEXT NOT NULL,
-  start_min INT NOT NULL,
-  duration INT NOT NULL,
-  services JSONB NOT NULL,
-  total_price NUMERIC(8,2) NOT NULL,
+  start_min INTEGER NOT NULL,
+  duration INTEGER NOT NULL,
+  services TEXT NOT NULL,
+  total_price REAL NOT NULL,
   note TEXT NOT NULL DEFAULT '',
   admin_note TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL,
   source TEXT NOT NULL DEFAULT 'web',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  confirmed_at TIMESTAMPTZ,
-  cancelled_at TIMESTAMPTZ,
-  consent_at TIMESTAMPTZ,
-  reminder_sent_at TIMESTAMPTZ,
-  thanks_sent_at TIMESTAMPTZ
+  created_at ${TS},
+  confirmed_at TEXT,
+  cancelled_at TEXT,
+  consent_at TEXT,
+  reminder_sent_at TEXT,
+  thanks_sent_at TEXT,
+  cancelled_by TEXT,
+  rebook_sent_at TEXT
 );
--- Tko je otkazao: 'klijentica' ili 'salon' (za analitiku)
-ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cancelled_by TEXT;
--- Podsjetnik „vrijeme je za novi termin” (dodatna mogućnost)
-ALTER TABLE bookings ADD COLUMN IF NOT EXISTS rebook_sent_at TIMESTAMPTZ;
-ALTER TABLE clients ADD COLUMN IF NOT EXISTS rebook_optout BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS bookings_date_idx ON bookings (date);
 CREATE INDEX IF NOT EXISTS bookings_status_idx ON bookings (status);
 CREATE TABLE IF NOT EXISTS blocks (
-  id SERIAL PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   date TEXT NOT NULL,
-  start_min INT,
-  end_min INT,
+  start_min INTEGER,
+  end_min INTEGER,
   reason TEXT NOT NULL DEFAULT '',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  open INTEGER NOT NULL DEFAULT 0,
+  created_at ${TS}
 );
 CREATE INDEX IF NOT EXISTS blocks_date_idx ON blocks (date);
--- open = TRUE: Barbara je za taj dan otvorila dodatne termine (izvan redovnog radnog vremena)
-ALTER TABLE blocks ADD COLUMN IF NOT EXISTS open BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE TABLE IF NOT EXISTS gallery (
-  id SERIAL PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   mime TEXT NOT NULL,
-  data BYTEA NOT NULL,
+  data BLOB NOT NULL,
   caption TEXT NOT NULL DEFAULT '',
-  sort INT NOT NULL DEFAULT 0,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  sort INTEGER NOT NULL DEFAULT 0,
+  created_at ${TS}
 );
 CREATE TABLE IF NOT EXISTS app_secrets (
   key TEXT PRIMARY KEY,
-  value JSONB NOT NULL
+  value TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS push_subscriptions (
-  id SERIAL PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   endpoint TEXT NOT NULL UNIQUE,
-  keys JSONB NOT NULL,
+  keys TEXT NOT NULL,
   label TEXT NOT NULL DEFAULT '',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  last_ok_at TIMESTAMPTZ
+  created_at ${TS},
+  last_ok_at TEXT
 );
 CREATE TABLE IF NOT EXISTS waitlist (
-  id SERIAL PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   token TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
   phone TEXT NOT NULL DEFAULT '',
   email TEXT NOT NULL DEFAULT '',
-  services JSONB NOT NULL,
+  services TEXT NOT NULL,
   date TEXT NOT NULL,
   part TEXT NOT NULL DEFAULT 'bilo_kada',
   note TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'ceka',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  notified_at TIMESTAMPTZ
+  created_at ${TS},
+  notified_at TEXT
 );
 CREATE INDEX IF NOT EXISTS waitlist_date_idx ON waitlist (date);
 CREATE TABLE IF NOT EXISTS inquiries (
-  id SERIAL PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   token TEXT NOT NULL UNIQUE,
   kind TEXT NOT NULL DEFAULT 'vjencanje',
   name TEXT NOT NULL,
@@ -143,22 +190,22 @@ CREATE TABLE IF NOT EXISTS inquiries (
   email TEXT NOT NULL DEFAULT '',
   event_date TEXT NOT NULL,
   ready_by TEXT NOT NULL DEFAULT '',
-  people INT NOT NULL DEFAULT 1,
+  people INTEGER NOT NULL DEFAULT 1,
   location TEXT NOT NULL DEFAULT '',
   note TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'novi',
-  deposit NUMERIC(8,2),
-  deposit_sent_at TIMESTAMPTZ,
-  deposit_paid_at TIMESTAMPTZ,
+  deposit REAL,
+  deposit_sent_at TEXT,
+  deposit_paid_at TEXT,
   admin_note TEXT NOT NULL DEFAULT '',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at ${TS}
 );
 CREATE TABLE IF NOT EXISTS vouchers (
-  id SERIAL PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   code TEXT NOT NULL UNIQUE,
   token TEXT NOT NULL UNIQUE,
-  amount NUMERIC(8,2) NOT NULL,
-  balance NUMERIC(8,2) NOT NULL,
+  amount REAL NOT NULL,
+  balance REAL NOT NULL,
   buyer_name TEXT NOT NULL DEFAULT '',
   buyer_phone TEXT NOT NULL DEFAULT '',
   buyer_email TEXT NOT NULL DEFAULT '',
@@ -167,37 +214,37 @@ CREATE TABLE IF NOT EXISTS vouchers (
   status TEXT NOT NULL DEFAULT 'naruceno',
   source TEXT NOT NULL DEFAULT 'web',
   expires_on TEXT,
-  redemptions JSONB NOT NULL DEFAULT '[]',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  paid_at TIMESTAMPTZ
+  redemptions TEXT NOT NULL DEFAULT '[]',
+  created_at ${TS},
+  paid_at TEXT,
+  payment TEXT NOT NULL DEFAULT 'salon'
 );
--- Kako kupac želi platiti bon: 'salon' (osobno u salonu) ili 'racun' (uplata na račun, podaci idu WhatsAppom)
-ALTER TABLE vouchers ADD COLUMN IF NOT EXISTS payment TEXT NOT NULL DEFAULT 'salon';
 CREATE TABLE IF NOT EXISTS reviews (
-  id SERIAL PRIMARY KEY,
-  booking_id INT UNIQUE REFERENCES bookings(id) ON DELETE CASCADE,
-  client_id INT REFERENCES clients(id) ON DELETE SET NULL,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  booking_id INTEGER UNIQUE REFERENCES bookings(id) ON DELETE CASCADE,
+  client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
   name TEXT NOT NULL,
-  rating INT NOT NULL,
+  rating INTEGER NOT NULL,
   text TEXT NOT NULL DEFAULT '',
   services TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'nova',
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at ${TS}
 );
 CREATE TABLE IF NOT EXISTS email_log (
-  id SERIAL PRIMARY KEY,
-  booking_id INT,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  booking_id INTEGER,
   kind TEXT NOT NULL,
   to_addr TEXT NOT NULL,
   subject TEXT NOT NULL,
   status TEXT NOT NULL,
   error TEXT,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  created_at ${TS}
 );
 `;
 
 export async function initDb() {
-  await q(SCHEMA);
+  await client.executeMultiple(SCHEMA);
+  await client.execute('PRAGMA foreign_keys = ON').catch(() => {});
   const { rows } = await q('SELECT count(*)::int AS n FROM services');
   if (rows[0].n === 0) {
     for (const [i, s] of DEFAULT_SERVICES.entries()) {
@@ -214,9 +261,9 @@ export async function initDb() {
   // Staro zadano radno vrijeme (09–19, pon–sub) zamijeni novim s pauzom; ručno promijenjeno se ne dira
   const old = { open: '09:00', close: '19:00' };
   const oldHours = JSON.stringify({ 0: null, 1: old, 2: old, 3: old, 4: old, 5: old, 6: old });
-  await q(`UPDATE settings SET value = $1 WHERE key = 'hours' AND value = $2::jsonb`, [JSON.stringify(DEFAULT_SETTINGS.hours), oldHours]);
+  await q(`UPDATE settings SET value = $1 WHERE key = 'hours' AND json(value) = json($2)`, [JSON.stringify(DEFAULT_SETTINGS.hours), oldHours]);
   // Kontakt email je opet Gmail (info@ na domeni ostaje samo rezerva); ručno upisana druga adresa se ne dira
-  await q(`UPDATE settings SET value = jsonb_set(value, '{email}', to_jsonb($1::text)) WHERE key = 'business' AND lower(value->>'email') = $2`,
+  await q(`UPDATE settings SET value = json_set(value, '$.email', $1) WHERE key = 'business' AND lower(json_extract(value, '$.email')) = $2`,
     [DEFAULT_SETTINGS.business.email, 'info@barbaraskokobeauty.com']);
   await fixAdminClients();
 }
@@ -266,7 +313,7 @@ export async function saveSetting(key, value) {
 /** Dopuni „meta” (npr. kad je poslan pregled ili kopija) bez gaženja drugih polja. */
 export async function updateMeta(patch) {
   await q(
-    `INSERT INTO settings (key, value) VALUES ('meta', $1) ON CONFLICT (key) DO UPDATE SET value = settings.value || EXCLUDED.value`,
+    `INSERT INTO settings (key, value) VALUES ('meta', $1) ON CONFLICT (key) DO UPDATE SET value = json_patch(settings.value, EXCLUDED.value)`,
     [JSON.stringify(patch)]
   );
 }

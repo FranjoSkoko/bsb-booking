@@ -11,7 +11,7 @@ const TABLES = ['settings', 'services', 'clients', 'bookings', 'blocks', 'waitli
 export async function buildBackup() {
   const tables = {};
   for (const t of TABLES) {
-    const exists = (await q('SELECT to_regclass($1) AS t', [t])).rows[0].t;
+    const exists = (await q("SELECT name AS t FROM sqlite_master WHERE type = 'table' AND name = $1", [t])).rows[0]?.t;
     if (exists) tables[t] = (await q(`SELECT * FROM ${t} ORDER BY 1`)).rows;
   }
   // Fotografije su prevelike za email – samo popis

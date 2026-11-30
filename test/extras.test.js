@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { easter, holidayOn, holidaysBetween, closedHolidays } from '../server/holidays.js';
 
 // Moduli niže učitavaju bazu (bez spajanja) – treba im samo adresa
-process.env.DATABASE_URL ||= 'postgres://test@localhost:1/test';
+process.env.TURSO_DATABASE_URL ||= 'file::memory:';
 const { rebookPlan } = await import('../server/rebook.js');
 const { normalizeCode, newCode, addMonths, bankMessage, bankWhatsApp } = await import('../server/vouchers.js');
 const { shortName } = await import('../server/reviews.js');

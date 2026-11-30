@@ -542,8 +542,8 @@ admin.get('/clients', wrap(async (req, res) => {
      FROM clients c LEFT JOIN bookings b ON b.client_id = c.id
      WHERE lower(c.name) LIKE $1 OR lower(c.email) LIKE $1 OR c.phone LIKE $1
      GROUP BY c.id
-     ORDER BY max(b.date || lpad(b.start_min::text, 4, '0')) FILTER (WHERE b.status IN ('potvrdeno','na_cekanju')) DESC NULLS LAST,
-       max(b.date || lpad(b.start_min::text, 4, '0')) DESC NULLS LAST, c.name LIMIT 300`,
+     ORDER BY max(b.date || substr('0000' || b.start_min, -4)) FILTER (WHERE b.status IN ('potvrdeno','na_cekanju')) DESC NULLS LAST,
+       max(b.date || substr('0000' || b.start_min, -4)) DESC NULLS LAST, c.name LIMIT 300`,
     [search]
   );
   res.json(r.rows);
