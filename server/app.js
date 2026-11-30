@@ -87,7 +87,7 @@ app.use(express.static(PUBLIC, {
 // ---------- javni API ----------
 
 const jsonSmall = express.json({ limit: '100kb' });
-app.use('/api', (req, res, next) => (req.method === 'POST' && req.path.startsWith('/admin/gallery') ? next() : jsonSmall(req, res, next)));
+app.use('/api', (req, res, next) => (req.method === 'POST' && (req.path.startsWith('/admin/gallery') || req.path === '/import-old') ? next() : jsonSmall(req, res, next)));
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
 
@@ -223,10 +223,12 @@ app.get('/api/cron', wrap(async (req, res) => {
 }));
 
 // Jednokratni prijenos sa stare stranice: radi samo dok je postavljen IMPORT_KEY
-app.post('/api/import-old', wrap(async (req, res) => {
+// Tijelo: { from: adresa stare stranice } ili { backup: sadržaj .json kopije iz emaila }
+app.post('/api/import-old', express.json({ limit: '4mb' }), wrap(async (req, res) => {
   const key = process.env.IMPORT_KEY;
   if (!key || req.get('x-import-key') !== key) return res.status(404).json({ error: 'Nije pronađeno.' });
-  const { importFromOld } = await import('./import-old.js');
+  const { importFromOld, importBackup } = await import('./import-old.js');
+  if (req.body.backup) return res.json(await importBackup(req.body.backup));
   res.json(await importFromOld(String(req.body.from || 'https://bsb-booking-production.up.railway.app'), process.env.ADMIN_PASSWORD));
 }));
 
