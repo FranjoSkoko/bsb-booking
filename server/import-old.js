@@ -38,13 +38,12 @@ export async function importFromOld(oldUrl, password) {
 export async function importBackup(data, base = null) {
   if (!data?.tables) throw new Error('To nije sigurnosna kopija aplikacije.');
   const report = {};
+  // Potpuna zamjena: sve što je upisano za probu na novoj stranici briše se prije prijenosa
+  await client.batch(['email_log', ...[...TABLES].reverse()].map((t) => ({ sql: `DELETE FROM ${t}`, args: [] })), 'write');
   for (const t of TABLES) {
     const rows = data.tables[t] || [];
     const cols = await columns(t);
     const stmts = rows.map((r) => insertStmt(t, cols, r));
-    // Postavke i usluge: stare vrijednosti zamjenjuju zadane koje je nova baza upisala pri pokretanju
-    if (t === 'settings') stmts.unshift({ sql: 'DELETE FROM settings', args: [] });
-    if (t === 'services') stmts.unshift({ sql: 'DELETE FROM services', args: [] });
     for (let i = 0; i < stmts.length; i += 200) await client.batch(stmts.slice(i, i + 200), 'write');
     report[t] = rows.length;
   }
