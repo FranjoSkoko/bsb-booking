@@ -32,6 +32,27 @@ async function api(url, opts = {}) {
   return data;
 }
 
+// Email klijentici: otvara se Gmail barbaraskokobeauty@gmail.com, ne zadana Mail aplikacija (na iPhoneu traži dodavanje računa)
+const GMAIL_ACCOUNT = 'barbaraskokobeauty@gmail.com';
+const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const mailLink = (email, subject = '', label = email) => `<a href="mailto:${esc(email)}" data-gmail="${esc(email)}" data-subject="${esc(subject)}">${esc(label)}</a>`;
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('[data-gmail]');
+  if (!a) return;
+  e.preventDefault();
+  const to = encodeURIComponent(a.dataset.gmail);
+  const su = encodeURIComponent(a.dataset.subject || '');
+  const web = `https://mail.google.com/mail/?authuser=${encodeURIComponent(GMAIL_ACCOUNT)}&view=cm&fs=1&to=${to}${su ? `&su=${su}` : ''}`;
+  if (!IOS) { window.open(web, '_blank', 'noopener'); return; }
+  // iPhone: aplikacija Gmail; ako nije instalirana, Gmail u pregledniku
+  let left = false;
+  const away = () => { left = true; };
+  document.addEventListener('visibilitychange', away, { once: true });
+  window.addEventListener('pagehide', away, { once: true });
+  location.href = `googlegmail://co?to=${to}${su ? `&subject=${su}` : ''}`;
+  setTimeout(() => { if (!left && !document.hidden) location.href = web; }, 1500);
+});
+
 const hoursText = (h) => (h.breakFrom ? `${h.open}–${h.breakFrom}, ${h.breakTo}–${h.close}` : `${h.open}–${h.close}`);
 
 function toast(msg) {
@@ -214,7 +235,7 @@ function bookingModal(b) {
       <dt>Termin</dt><dd>${fmtDay(b.date)} · ${hhmm(b.start_min)}–${hhmm(b.start_min + b.duration)}</dd>
       <dt>Cijena</dt><dd>${km(b.total_price)}</dd>
       <dt>Mobitel</dt><dd>${b.phone ? `<a href="tel:${esc(tel)}">${esc(b.phone)}</a> · <a href="https://wa.me/${esc(wa)}" target="_blank" rel="noopener">WhatsApp</a>` : '–'}</dd>
-      <dt>Email</dt><dd>${b.email ? `<a href="mailto:${esc(b.email)}">${esc(b.email)}</a>` : '–'}</dd>
+      <dt>Email</dt><dd>${b.email ? mailLink(b.email, `Vaš termin ${fmtDay(b.date)} u ${hhmm(b.start_min)}`) : '–'}</dd>
       ${b.note ? `<dt>Napomena</dt><dd>${esc(b.note)}</dd>` : ''}
       <dt>Izvor</dt><dd>${b.source === 'admin' ? 'upisala Barbara' : 'online rezervacija'}</dd>
     </dl>
@@ -707,7 +728,7 @@ async function clientModal(id) {
     <div class="modal-head"><h2>${esc(c.name)}</h2><button class="close-x" data-close aria-label="Zatvori">×</button></div>
     <div class="field compact"><label for="c-name">Ime i prezime</label><input id="c-name" value="${esc(c.name)}" autocomplete="off"></div>
     <div class="field compact"><label for="c-phone">Mobitel${tel ? ` · <a href="tel:${esc(tel)}">nazovi</a>` : ''}</label><input id="c-phone" type="tel" value="${esc(c.phone)}" placeholder="npr. 063 123 456" autocomplete="off"></div>
-    <div class="field compact"><label for="c-email">Email${c.email ? ` · <a href="mailto:${esc(c.email)}">piši</a>` : ''}</label><input id="c-email" type="email" value="${esc(c.email)}" placeholder="nije obavezno" autocomplete="off"></div>
+    <div class="field compact"><label for="c-email">Email${c.email ? ` · ${mailLink(c.email, '', 'piši')}` : ''}</label><input id="c-email" type="email" value="${esc(c.email)}" placeholder="nije obavezno" autocomplete="off"></div>
     <div class="field compact"><label for="c-notes">Bilješke (npr. alergije, omiljeni look, nijansa henne)</label><textarea id="c-notes">${esc(c.notes)}</textarea></div>
     <div class="btn-row"><button class="btn btn-small" id="c-save">Spremi</button></div>
     <p class="small muted">Mobitel i email nisu obavezni. Novi podaci vrijede i za njezine nadolazeće termine.</p>

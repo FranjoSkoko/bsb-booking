@@ -349,7 +349,7 @@ admin.delete('/bookings/:id', wrap(async (req, res) => {
     const del = await db.query('DELETE FROM bookings WHERE id = $1 RETURNING date, status, client_id', [Number(req.params.id)]);
     const b = del.rows[0];
     if (b?.client_id) {
-      await db.query('DELETE FROM clients c WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM bookings WHERE client_id = c.id)', [b.client_id]);
+      await db.query('DELETE FROM clients WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM bookings WHERE client_id = $1)', [b.client_id]);
     }
     return b;
   });
