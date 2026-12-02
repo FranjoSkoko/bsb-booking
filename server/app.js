@@ -1,4 +1,5 @@
 import express from 'express';
+import { keepAlive } from './background.js';
 import compression from 'compression';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -353,7 +354,7 @@ admin.delete('/bookings/:id', wrap(async (req, res) => {
     }
     return b;
   });
-  if (r && ['na_cekanju', 'potvrdeno'].includes(r.status)) emit('slotFreed', r.date);
+  if (r && ['na_cekanju', 'potvrdeno'].includes(r.status)) keepAlive(emit('slotFreed', r.date));
   res.json({ ok: true });
 }));
 
@@ -372,14 +373,14 @@ admin.post('/blocks', wrap(async (req, res) => {
     const d = new Date(t).toISOString().slice(0, 10);
     const r = await q('INSERT INTO blocks (date, start_min, end_min, reason, open) VALUES ($1,$2,$3,$4,$5) RETURNING *', [d, s, e, String(reason || '').slice(0, 200), open]);
     created.push(r.rows[0]);
-    if (open) emit('slotFreed', d); // lista čekanja: možda je sad netko dobio termin
+    if (open) keepAlive(emit('slotFreed', d)); // lista čekanja: možda je sad netko dobio termin
   }
   res.status(201).json(created);
 }));
 
 admin.delete('/blocks/:id', wrap(async (req, res) => {
   const r = await q('DELETE FROM blocks WHERE id = $1 RETURNING date, open', [Number(req.params.id)]);
-  if (r.rowCount && !r.rows[0].open) emit('slotFreed', r.rows[0].date);
+  if (r.rowCount && !r.rows[0].open) keepAlive(emit('slotFreed', r.rows[0].date));
   res.json({ ok: true });
 }));
 
