@@ -1,4 +1,5 @@
 import { q, tx, getSettings, getServices } from './db.js';
+import { keepAlive } from './background.js';
 import { daySlots, combine, BUSY_STATUSES } from './slots.js';
 import { nowLocal, addDays, parseYmd, toMin, wallMinutes } from './time.js';
 import { randomToken } from './auth.js';
@@ -233,6 +234,7 @@ function inBackground(bookingId, job) {
     .then(job)
     .catch((err) => console.error('[email greška]', err.message));
   mailQueues.set(bookingId, next);
+  keepAlive(next);
   next.then(() => { if (mailQueues.get(bookingId) === next) mailQueues.delete(bookingId); });
 }
 
