@@ -7,6 +7,7 @@ import { sendBookingEmail } from './email.js';
 import { emit } from './hooks.js';
 import { closedHolidays } from './holidays.js';
 import { phoneDigits } from './phone.js';
+import { partnerEnabled, partnerBusy } from './partner.js';
 
 export class UserError extends Error {
   constructor(message, status = 400) {
@@ -57,18 +58,29 @@ export function hasStarted(b, now = nowLocal()) {
 }
 
 /** Zauzeti intervali po danima: { 'YYYY-MM-DD': [{start, end}] } */
-export async function busyMap(db, from, to, { excludeId = null } = {}) {
+export async function busyMap(db, from, to, { excludeId = null, partner = true, blocks = true } = {}) {
   const map = {};
-  const push = (d, start, end) => (map[d] ||= []).push({ start, end });
+  const push = (d, start, end, extra) => (map[d] ||= []).push({ start, end, ...extra });
   const b = await db.query(
     `SELECT id, date, start_min, duration FROM bookings
      WHERE date BETWEEN $1 AND $2 AND status = ANY($3) AND ($4::int IS NULL OR id <> $4)`,
     [from, to, BUSY_STATUSES, excludeId]
   );
   for (const r of b.rows) push(r.date, r.start_min, r.start_min + r.duration);
-  const bl = await db.query('SELECT date, start_min, end_min FROM blocks WHERE date BETWEEN $1 AND $2 AND NOT open', [from, to]);
-  for (const r of bl.rows) push(r.date, r.start_min ?? 0, r.end_min ?? 1440);
+  if (blocks) {
+    const bl = await db.query('SELECT date, start_min, end_min FROM blocks WHERE date BETWEEN $1 AND $2 AND NOT open', [from, to]);
+    for (const r of bl.rows) push(r.date, r.start_min ?? 0, r.end_min ?? 1440);
+  }
+  // Zajednički prostor: termini druge stranice (npr. Ivini kod Barbare i obrnuto)
+  if (partner && partnerEnabled(await getSettings())) {
+    for (const [d, list] of Object.entries(await partnerBusy(from, to))) for (const x of list) push(d, x.start, x.end, { partner: true });
+  }
   return map;
+}
+
+/** Prije spremanja termina osvježi zauzetost druge stranice (izvan transakcije, da baza ne čeka mrežu). */
+async function refreshPartner(date) {
+  if (partnerEnabled(await getSettings())) await partnerBusy(date, date, { fresh: true });
 }
 
 /** Dodatno otvorena vremena po danima: { 'YYYY-MM-DD': [[start, end]] } */
@@ -185,12 +197,16 @@ export async function createBooking(input, { fromAdmin = false } = {}) {
 
   const status = fromAdmin ? 'potvrdeno' : settings.rules.autoConfirm ? 'potvrdeno' : 'na_cekanju';
 
+  await refreshPartner(date);
   const booking = await tx(async (db) => {
     // Transakcija za upis (tx) zaključava bazu, pa dvije klijentice ne mogu uzeti isti termin istovremeno
     const busy = (await busyMap(db, date, date))[date] || [];
     if (fromAdmin) {
       const clash = busy.some((b) => start < b.end && b.start < start + duration);
-      if (clash && !input.force) throw new UserError('U to vrijeme već postoji termin ili blokada.', 409);
+      if (clash && !input.force) {
+        const onlyPartner = busy.filter((b) => start < b.end && b.start < start + duration).every((b) => b.partner);
+        throw new UserError(onlyPartner ? 'U to vrijeme prostor koristi drugi salon (zajednički prostor).' : 'U to vrijeme već postoji termin ili blokada.', 409);
+      }
     } else {
       const extra = (await extraMap(db, date, date))[date] || [];
       const free = daySlots({ date, hours: hoursFor(settings, holiday), duration, step, busy, extra, rules: settings.rules });

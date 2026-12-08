@@ -8,8 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { q, initDb, getSettings, saveSetting, getServices, tx } from './db.js';
 import {
   UserError, createBooking, slotsFor, availableDays, getBookingByToken, getBookingById,
-  changeStatus, canClientCancel, updateBooking, rowToBooking, STATUS_LABEL, hasStarted, clientMailExtra, cleanInput,
+  changeStatus, canClientCancel, updateBooking, rowToBooking, STATUS_LABEL, hasStarted, clientMailExtra, cleanInput, busyMap,
 } from './bookings.js';
+import { partnerKeyOk, partnerConfigured, partnerName, partnerBusy } from './partner.js';
 import { checkPassword, sessionCookie, clearSession, isAdmin, requireAdmin, verifyAction } from './auth.js';
 import { bookingIcs } from './ics.js';
 import { baseUrl, emailConfigured, buildEmail, sendRaw, adminEmail, icsAttachment } from './email.js';
@@ -91,6 +92,20 @@ const jsonSmall = express.json({ limit: '100kb' });
 app.use('/api', (req, res, next) => (req.method === 'POST' && (req.path.startsWith('/admin/gallery') || req.path === '/import-old') ? next() : jsonSmall(req, res, next)));
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
+
+// Zajednički prostor: druga stranica pita koja su vremena zauzeta (samo vremena termina, bez podataka klijentica)
+app.get('/api/partner/busy', wrap(async (req, res) => {
+  if (!partnerKeyOk(req)) return res.status(403).json({ error: 'Zabranjeno.' });
+  const from = String(req.query.from || '');
+  const to = String(req.query.to || '');
+  if (!parseYmd(from) || !parseYmd(to) || to < from || from < addDays(nowLocal().date, -1) || to > addDays(nowLocal().date, 400)) {
+    return res.status(400).json({ error: 'Neispravno razdoblje.' });
+  }
+  const map = await busyMap({ query: q }, from, to, { partner: false, blocks: false });
+  const busy = {};
+  for (const [d, list] of Object.entries(map)) busy[d] = list.map((b) => ({ start: b.start, end: b.end }));
+  res.set('Cache-Control', 'no-store').json({ busy });
+}));
 
 app.get('/api/config', wrap(async (req, res) => {
   const settings = await getSettings();
@@ -414,6 +429,32 @@ admin.put('/services', wrap(async (req, res) => {
 }));
 
 admin.get('/settings', wrap(async (req, res) => res.json(await getSettings())));
+
+// Zajednički prostor: je li druga stranica povezana i što trenutno javlja
+admin.get('/partner', wrap(async (req, res) => {
+  if (!partnerConfigured()) return res.json({ configured: false, name: partnerName() });
+  const from = nowLocal().date;
+  const to = addDays(from, 14);
+  let ok = true;
+  let count = 0;
+  try {
+    const url = `${process.env.PARTNER_URL.replace(/\/$/, '')}/api/partner/busy?from=${from}&to=${to}`;
+    const r = await fetch(url, { headers: { 'x-partner-key': process.env.PARTNER_KEY }, signal: AbortSignal.timeout(4000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const data = await r.json();
+    count = Object.values(data.busy || {}).reduce((a, l) => a + l.length, 0);
+  } catch (err) { ok = false; console.error('[zajednički prostor] test:', err.message); }
+  res.json({ configured: true, name: partnerName(), ok, count, url: process.env.PARTNER_URL });
+}));
+
+// Termini druge stranice za kalendar u administraciji (samo vremena)
+admin.get('/partner/busy', wrap(async (req, res) => {
+  const settings = await getSettings();
+  if (!settings.features.sharedSpace || !partnerConfigured()) return res.json({ name: partnerName(), busy: {} });
+  const from = String(req.query.from || ''); const to = String(req.query.to || '');
+  if (!parseYmd(from) || !parseYmd(to)) throw new UserError('Neispravno razdoblje.');
+  res.json({ name: partnerName(), busy: await partnerBusy(from, to) });
+}));
 
 admin.put('/settings', wrap(async (req, res) => {
   const cur = await getSettings();
