@@ -53,6 +53,7 @@ export const DEFAULT_SETTINGS = {
     vouchers: false, // poklon bonovi
     reviews: false, // recenzije na stranici
     priceList: false, // posebna sekcija s cjenikom (cijene se vide i u rezervaciji)
+    sharedSpace: false, // zajednički prostor s drugim salonom (PARTNER_URL, PARTNER_KEY)
   },
   extras: {
     holidays: null, // null = svi s popisa (server/holidays.js)

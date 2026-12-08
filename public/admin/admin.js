@@ -169,6 +169,16 @@ function bookingRow(b, { showDate = false, quick = false } = {}) {
   </div>`;
 }
 
+// Zajednički prostor: termini druge majstorice (samo vremena)
+async function partnerItems(from, to) {
+  if (!state.settings?.features?.sharedSpace) return () => [];
+  const { name, busy = {} } = await api(`/api/admin/partner/busy?from=${from}&to=${to}`).catch(() => ({}));
+  return (d) => (busy[d] || []).map((x) => ({ k: x.start, html: `<div class="row block">
+    <div class="time">${hhmm(x.start)}<small>– ${hhmm(x.end)}</small></div>
+    <div><div class="who">Prostor zauzet</div><div class="what">Termin: ${esc(name || 'drugi salon')}</div></div>
+  </div>` }));
+}
+
 function blockRow(bl) {
   if (bl.open) {
     return `<div class="row block open">
@@ -296,15 +306,16 @@ function bookingModal(b) {
 async function viewToday(v) {
   const t = state.today;
   const ym = t.slice(0, 7);
-  const [{ bookings, blocks }, pending, month] = await Promise.all([
+  const [{ bookings, blocks }, pending, month, pItems] = await Promise.all([
     api(`/api/admin/bookings?from=${t}&to=${addDays(t, 1)}`),
     api('/api/admin/pending'),
     api(`/api/admin/stats?from=${ym}-01&to=${monthEnd(ym)}`).catch(() => null),
+    partnerItems(t, addDays(t, 1)),
   ]);
   const day = (date) => {
     const list = bookings.filter((b) => b.date === date && b.status !== 'odbijeno');
     const bls = blocks.filter((b) => b.date === date);
-    const items = [...list.map((b) => ({ k: b.start_min, html: bookingRow(b, { quick: true }) })), ...bls.map((b) => ({ k: b.start_min ?? -1, html: blockRow(b) }))].sort((a, b) => a.k - b.k);
+    const items = [...list.map((b) => ({ k: b.start_min, html: bookingRow(b, { quick: true }) })), ...bls.map((b) => ({ k: b.start_min ?? -1, html: blockRow(b) })), ...pItems(date)].sort((a, b) => a.k - b.k);
     const sum = list.filter((b) => b.status === 'potvrdeno').reduce((a, b) => a + b.total_price, 0);
     return `<div class="day-head"><h3>${date === t ? 'Danas' : 'Sutra'} · ${fmtDay(date)}</h3>${sum ? `<span class="label">${km(sum)}</span>` : ''}</div>
       <div class="panel">${items.length ? items.map((i) => i.html).join('') : '<div class="empty-row">Nema termina.</div>'}</div>`;
@@ -417,13 +428,13 @@ async function viewCalendar(v) {
   if (state.calMode === 'tjedan') {
     const from = state.weekStart;
     const to = addDays(from, 6);
-    const { bookings, blocks, holidays = {} } = await api(`/api/admin/bookings?from=${from}&to=${to}`);
+    const [{ bookings, blocks, holidays = {} }, pItems] = await Promise.all([api(`/api/admin/bookings?from=${from}&to=${to}`), partnerItems(from, to)]);
     const days = [...Array(7)].map((_, i) => addDays(from, i));
     const hours = state.settings.hours;
     v.innerHTML = toolbar(`${dObj(from).getUTCDate()}. – ${dObj(to).getUTCDate()}. ${MJ[dObj(to).getUTCMonth()]}`, -7, 7) + days.map((d) => {
       const list = bookings.filter((b) => b.date === d && b.status !== 'odbijeno');
       const bls = blocks.filter((b) => b.date === d);
-      const items = [...list.map((b) => ({ k: b.start_min, html: bookingRow(b) })), ...bls.map((b) => ({ k: b.start_min ?? -1, html: blockRow(b) }))].sort((a, b) => a.k - b.k);
+      const items = [...list.map((b) => ({ k: b.start_min, html: bookingRow(b) })), ...bls.map((b) => ({ k: b.start_min ?? -1, html: blockRow(b) })), ...pItems(d)].sort((a, b) => a.k - b.k);
       const h = hours[dow(d)];
       const extra = bls.filter((b) => b.open).map((b) => `${hhmm(b.start_min)}–${hhmm(b.end_min)}`).join(', ');
       const base = holidays[d] ? `praznik · ${esc(holidays[d])}` : h ? hoursText(h) : 'zatvoreno';
@@ -1008,6 +1019,7 @@ const FEATURES = [
   { k: 'reviews', t: 'Recenzije na stranici', d: 'Nakon termina klijentice ocijene uslugu, a ocjene koje odobrite prikazuju se na stranici.' },
   { k: 'vouchers', t: 'Poklon bonovi', d: 'Bon se naruči na stranici, kupac ga dobije emailom za ispis, a vi ga u salonu iskoristite po kodu.' },
   { k: 'priceList', t: 'Cjenik na stranici', d: 'Posebna sekcija s cjenikom ispod „O meni”. Cijene se vide i u koraku rezervacije, pa je sekcija zasad skrivena.' },
+  { k: 'sharedSpace', t: 'Zajednički prostor', d: 'Salon dijelite s drugom majstoricom koja ima svoju stranicu. Termini zauzeti kod nje ne nude se ovdje, i obrnuto, pa ne možete biti naručene u isto vrijeme.' },
   { k: 'events', t: 'Vjenčanja i svečanosti', d: 'Obrazac za upit na stranici (vjenčanje, krizma, matura); kaparu tražite i potvrđujete jednim dodirom.' },
 ];
 const CAT_LABEL = { BROWS: 'Obrve', FACE: 'Lice', MAKEUP: 'Šminka' };
@@ -1056,6 +1068,13 @@ async function featurePanel(k, settings) {
     const last = settings.meta?.lastBackup;
     return `<p class="small">${last ? `Zadnja kopija poslana: <strong>${esc(last.split('-').reverse().join('.'))}.</strong>` : 'Prva kopija stiže uskoro.'} Šalje se na ${esc(state.status?.adminEmail || settings.business.email)}.</p>
       <div class="toolbar"><button class="btn btn-small btn-outline" data-backup-send>Pošalji kopiju sada</button><a class="btn btn-small btn-outline" href="/api/admin/backup.json" download>Preuzmi kopiju</a></div>`;
+  }
+  if (k === 'sharedSpace') {
+    const p = await api('/api/admin/partner').catch(() => ({ configured: false }));
+    if (!p.configured) return '<p class="small error">Veza još nije postavljena (PARTNER_URL i PARTNER_KEY na Vercelu). Dok se ne postavi, ovo ništa ne mijenja.</p>';
+    return `<p class="small">Povezano s: <strong>${esc(p.name)}</strong> (${esc(p.url || '')})</p>
+      <p class="small ${p.ok ? '' : 'error'}">${p.ok ? `Veza radi. U idućih 14 dana ondje je zauzeto ${p.count} termina; ta vremena se ovdje ne nude.` : 'Druga stranica trenutno ne odgovara. Rezervacije i dalje rade, ali bez provjere njezinih termina.'}</p>
+      <p class="small muted">Dijele se samo vremena termina, bez imena i podataka klijentica. Blokade (godišnji, slobodni dani) se ne dijele.</p>`;
   }
   if (k === 'waitlist') return '<p class="small">Upisi s liste čekanja vide se pod <button class="btn-link" data-goto="zahtjevi">Zahtjevi</button>.</p>';
   const x = settings.extras || {};
